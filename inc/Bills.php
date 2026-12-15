@@ -68,6 +68,7 @@ class Bills {
 	public function loadBillDatesByUserID($user_id, $pay_period_id = 0, $paycheck_date = "") {
 		global $db_conn;
 		
+		// (bill_id, paycheck_date) isn't unique in the passed table, so join only its lowest id to keep one row per bill date.
 		$query = "
 		SELECT 
 		bd.vnd_id,
@@ -94,14 +95,17 @@ class Bills {
 		    pb.multiplier
 		END as multiplier
 		FROM vnd_bill_dates bd
-		LEFT JOIN vnd_pay_period_bill_date_passed pb 
-			ON bd.bill_id = pb.bill_id
-			AND pb.paycheck_date = :paycheck_date
+		LEFT JOIN (
+			SELECT bill_id, MIN(id) AS id
+			FROM vnd_pay_period_bill_date_passed
+			WHERE paycheck_date = :paycheck_date
+			GROUP BY bill_id
+		) first_pb ON bd.bill_id = first_pb.bill_id
+		LEFT JOIN vnd_pay_period_bill_date_passed pb ON pb.id = first_pb.id
 		WHERE 1
 		AND bd.vnd_user_id = :user_id
 		and bd.vnd_date between :start_date and :end_date
-		GROUP BY bd.vnd_id
-		ORDER BY bd.vnd_date, bd.vnd_bill_desc ";
+		ORDER BY bd.vnd_date, bd.vnd_bill_desc, bd.vnd_id ";
 
 		
 		
