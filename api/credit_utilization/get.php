@@ -27,6 +27,7 @@ $loan['milestone_order'] = intval($loan['milestone_order']);
 $loan['adjust_disposable_amount'] = floatval($loan['adjust_disposable_amount']);
 $loan['bill_id'] = intval($loan['bill_id']);
 $loan['can_update_end_date'] = intval($loan['can_update_end_date']);
+$loan['exclude_from_total_debt'] = intval($loan['exclude_from_total_debt'] ?? 0);
 
 $sql = "SELECT vnd_id, vnd_bill FROM vnd_bills ORDER BY vnd_bill ASC";
 $bills = getQuery($sql);

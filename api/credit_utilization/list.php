@@ -66,7 +66,12 @@ foreach ($loans as $index => $loan) {
     $minPayment = floatval($loan['min_payment']);
     $adjustDisposable = floatval($loan['adjust_disposable_amount']);
 
-    $totalDebtOwed += $debtOwed;
+    $excludeFromTotalDebt = intval($loan['exclude_from_total_debt'] ?? 0);
+
+    // Some debt (e.g. IRS) does not count toward total credit utilization.
+    if (!$excludeFromTotalDebt) {
+        $totalDebtOwed += $debtOwed;
+    }
     $totalMinPayment += $minPayment;
 
     if ($creditLimit > 0) {
@@ -87,6 +92,7 @@ foreach ($loans as $index => $loan) {
     $loans[$index]['adjust_disposable_amount'] = $adjustDisposable;
     $loans[$index]['bill_id'] = intval($loan['bill_id']);
     $loans[$index]['can_update_end_date'] = intval($loan['can_update_end_date']);
+    $loans[$index]['exclude_from_total_debt'] = $excludeFromTotalDebt;
     $loans[$index]['min_payment_accum'] = $minPaymentAccum;
     $loans[$index]['adjust_disposable_amount_accum'] = $adjustDisposableAmountAccum;
 
@@ -132,7 +138,10 @@ $chartMilestoneResults = array();
 
 foreach ($loansByMilestone as $loan) {
     $debtOwed = floatval($loan['debt_owed']);
-    $totalDebtOwedNew -= $debtOwed;
+    // Excluded debt was never in the total, so paying it off does not lower it.
+    if (!$loan['exclude_from_total_debt']) {
+        $totalDebtOwedNew -= $debtOwed;
+    }
 
     $creditUtilization2 = ($totalCreditLimitWithIncrease > 0)
         ? round(($totalDebtOwedNew / $totalCreditLimitWithIncrease), 4) * 100

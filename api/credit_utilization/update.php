@@ -23,6 +23,7 @@ $can_update_end_date = !empty($body['can_update_end_date']) ? 1 : 0;
 $sort_order = isset($body['sort_order']) && $body['sort_order'] !== '' ? intval($body['sort_order']) : 0;
 $milestone_order = isset($body['milestone_order']) && $body['milestone_order'] !== '' ? intval($body['milestone_order']) : 0;
 $adjust_disposable_amount = isset($body['adjust_disposable_amount']) ? floatval($body['adjust_disposable_amount']) : 0;
+$exclude_from_total_debt = !empty($body['exclude_from_total_debt']) ? 1 : 0;
 
 if ($id <= 0) {
     api_json_response(array('message' => 'Invalid loan id'), 400);
@@ -43,7 +44,8 @@ $sql = "UPDATE cu_loan
             milestone_order = :milestone_order,
             can_update_end_date = :can_update_end_date,
             bill_id = :bill_id,
-            adjust_disposable_amount = :adjust_disposable_amount
+            adjust_disposable_amount = :adjust_disposable_amount,
+            exclude_from_total_debt = :exclude_from_total_debt
         WHERE id = :id";
 
 execQuery($sql, array(
@@ -58,6 +60,7 @@ execQuery($sql, array(
     'can_update_end_date' => $can_update_end_date,
     'bill_id' => $bill_id,
     'adjust_disposable_amount' => $adjust_disposable_amount,
+    'exclude_from_total_debt' => $exclude_from_total_debt,
     'id' => $id,
 ));
 
