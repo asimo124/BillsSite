@@ -33,7 +33,8 @@ $rows = getQuery($sql, array());
 $expenses = array();
 
 // (bill_id, paycheck_date) isn't unique in the passed table, so use the lowest id, like Bills::loadBillDatesByUserID.
-$paidSql = "SELECT is_enabled
+// SELECT * so this keeps working on a database that hasn't run the unmark_later migration yet.
+$paidSql = "SELECT *
             FROM vnd_pay_period_bill_date_passed
             WHERE bill_id = :bill_id AND paycheck_date = :paycheck_date
             ORDER BY id
@@ -43,6 +44,7 @@ if ($rows) {
     foreach ($rows as $row) {
         $paycheckDate = expense_paycheck_date($row['vnd_frequency_value']);
         $isPaid = false;
+        $unmarkLater = false;
         if ($paycheckDate) {
             $passed = getQuerySingle($paidSql, array(
                 'bill_id' => $row['vnd_id'],
@@ -50,6 +52,7 @@ if ($rows) {
             ));
             if ($passed) {
                 $isPaid = expense_is_marked_paid($passed['is_enabled']);
+                $unmarkLater = $isPaid && !empty($passed['unmark_later']);
             }
         }
 
@@ -61,6 +64,7 @@ if ($rows) {
             'watch_flag' => intval($row['watch_flag']),
             'paycheck_date' => $paycheckDate,
             'is_paid' => $isPaid,
+            'unmark_later' => $unmarkLater,
         );
     }
 }
