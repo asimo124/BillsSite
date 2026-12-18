@@ -27,16 +27,6 @@ WHERE vnd_id = :vnd_id
 
 $sthUpdate = $db_conn->prepare($queryUpdate);
 
-// unmark_later only applies while the expense is marked paid (is_enabled = 0) for its pay period.
-$queryUnmarkLater = "
-UPDATE vnd_pay_period_bill_date_passed
-SET unmark_later = :unmark_later
-WHERE bill_id = :bill_id
-  AND paycheck_date = :paycheck_date
-  AND is_enabled = 0";
-
-$sthUnmarkLater = $db_conn->prepare($queryUnmarkLater);
-
 foreach ($items as $item) {
     $vnd_id = isset($item['vnd_id']) ? intval($item['vnd_id']) : 0;
     if ($vnd_id <= 0) {
@@ -69,18 +59,6 @@ foreach ($items as $item) {
         'watch_flag' => !empty($item['watch_flag']) ? 1 : 0,
         'vnd_id' => $vnd_id,
     ));
-
-    // Sent only for marked-paid expenses, with the paycheck_date the list returned.
-    if (array_key_exists('unmark_later', $item)) {
-        $paycheck_date = isset($item['paycheck_date']) ? trim((string)$item['paycheck_date']) : '';
-        if (preg_match('/^\d{4}-\d{2}-(01|15)$/', $paycheck_date)) {
-            $sthUnmarkLater->execute(array(
-                'unmark_later' => !empty($item['unmark_later']) ? 1 : 0,
-                'bill_id' => $vnd_id,
-                'paycheck_date' => $paycheck_date,
-            ));
-        }
-    }
 }
 
 api_json_response(array(
