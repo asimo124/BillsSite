@@ -66,6 +66,74 @@ function disposable_read_csv_rows($destinationPath) {
     return $rows;
 }
 
+// Replacement cards, as new account number => old account number. Rocket Money
+// exports the old card's history again under the new number.
+function disposable_replaced_accounts() {
+    return array('7595' => '6108');
+}
+
+function disposable_clean_description($description) {
+    $desc = preg_replace('/[\r\n\t]/', '', trim($description));
+    return str_replace('$', '', $desc);
+}
+
+// Lowercased because the table's collation compares case-insensitively.
+function disposable_transaction_key($accountNumber, $date, $amount, $description) {
+    return mb_strtolower(implode('|', array(
+        $accountNumber,
+        $date,
+        number_format((float) $amount, 2, '.', ''),
+        $description,
+    )), 'UTF-8');
+}
+
+// The export pads some of the old card's descriptions with extra spaces, so
+// matching across cards ignores repeated spaces.
+function disposable_cross_card_key($accountNumber, $date, $amount, $description) {
+    return disposable_transaction_key($accountNumber, $date, $amount, preg_replace('/ +/', ' ', $description));
+}
+
+// Copies of each transaction held by replaced cards: the larger of the number in
+// the table and the number in the file.
+function disposable_count_replaced_card_transactions($db_conn, $rows) {
+    $oldAccounts = array_values(disposable_replaced_accounts());
+    $tableCounts = array();
+    $fileCounts = array();
+
+    $stmt = $db_conn->prepare('SELECT account_number, transaction_date, amount, `description`
+        FROM dt_transaction WHERE account_number = ?');
+    foreach ($oldAccounts as $oldAccount) {
+        $stmt->execute(array($oldAccount));
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $item) {
+            $key = disposable_cross_card_key($item['account_number'], $item['transaction_date'], $item['amount'], $item['description']);
+            $tableCounts[$key] = isset($tableCounts[$key]) ? $tableCounts[$key] + 1 : 1;
+        }
+    }
+
+    $keys = array_map('trim', (array) array_shift($rows));
+    foreach ($rows as $row) {
+        $csvItem = array();
+        foreach ($row as $index => $value) {
+            $csvItem[$keys[$index]] = $value;
+        }
+        if (!in_array($csvItem['Account Number'], $oldAccounts, true)) {
+            continue;
+        }
+        $key = disposable_cross_card_key(
+            $csvItem['Account Number'],
+            $csvItem['Date'],
+            $csvItem['Amount'],
+            disposable_clean_description($csvItem['Description'])
+        );
+        $fileCounts[$key] = isset($fileCounts[$key]) ? $fileCounts[$key] + 1 : 1;
+    }
+
+    foreach ($fileCounts as $key => $count) {
+        $tableCounts[$key] = isset($tableCounts[$key]) ? max($tableCounts[$key], $count) : $count;
+    }
+    return $tableCounts;
+}
+
 function disposable_import_csv_from_path($db_conn, $destinationPath) {
     $sql = 'SELECT id FROM dt_transaction_category WHERE title = ?';
     $stmt_sel_trans_cat = $db_conn->prepare($sql);
@@ -73,11 +141,12 @@ function disposable_import_csv_from_path($db_conn, $destinationPath) {
     $sql = 'INSERT INTO dt_transaction_category (title) VALUES (?)';
     $stmt_ins_trans_cat = $db_conn->prepare($sql);
 
-    $sql = 'SELECT id FROM dt_transaction WHERE 1
+    $sql = "SELECT COUNT(*) FROM dt_transaction WHERE 1
+            AND COALESCE(account_number, '') = ?
             AND transaction_date = ?
             AND amount = ?
-            AND `description` = ? LIMIT 1 ';
-    $stmt_sel_transaction = $db_conn->prepare($sql);
+            AND `description` = ? ";
+    $stmt_count_transaction = $db_conn->prepare($sql);
 
     $sql = 'INSERT INTO dt_transaction
         (transaction_date, account_type, account_name, account_number, institution_name, `name`, amount,
@@ -88,6 +157,9 @@ function disposable_import_csv_from_path($db_conn, $destinationPath) {
     $imported = 0;
     $skipped = 0;
     $keys = array();
+    $seen = array();
+    $replacedCounts = disposable_count_replaced_card_transactions($db_conn, $rows);
+    $replacedAccounts = disposable_replaced_accounts();
     $i = 0;
 
     foreach ($rows as $row) {
@@ -103,9 +175,7 @@ function disposable_import_csv_from_path($db_conn, $destinationPath) {
             $csvItem[$field] = $value;
         }
 
-        $desc = trim($csvItem['Description']);
-        $desc = preg_replace('/[\r\n\t]/', '', $desc);
-        $desc = str_replace('$', '', $desc);
+        $desc = disposable_clean_description($csvItem['Description']);
 
         $data = array(
             'transaction_date' => $csvItem['Date'],
@@ -136,13 +206,23 @@ function disposable_import_csv_from_path($db_conn, $destinationPath) {
         }
         $data['transaction_category_id'] = $transactionCategoryId;
 
-        $stmt_sel_transaction->execute(array(
-            $data['transaction_date'],
-            $data['amount'],
-            $data['description'],
-        ));
+        // The same purchase can legitimately appear more than once, so the Nth copy
+        // in the file is a duplicate only if the table already holds N copies.
+        $accountNumber = $data['account_number'];
+        $seenKey = disposable_transaction_key($accountNumber, $data['transaction_date'], $data['amount'], $desc);
+        $seen[$seenKey] = isset($seen[$seenKey]) ? $seen[$seenKey] + 1 : 1;
 
-        if ($stmt_sel_transaction->fetch(PDO::FETCH_ASSOC)) {
+        $stmt_count_transaction->execute(array($accountNumber, $data['transaction_date'], $data['amount'], $desc));
+        $existing = (int) $stmt_count_transaction->fetchColumn();
+
+        // Copies held by the card this one replaced count as existing too, whether
+        // they are already in the table or anywhere in this file.
+        if (isset($replacedAccounts[$accountNumber])) {
+            $oldKey = disposable_cross_card_key($replacedAccounts[$accountNumber], $data['transaction_date'], $data['amount'], $desc);
+            $existing += isset($replacedCounts[$oldKey]) ? $replacedCounts[$oldKey] : 0;
+        }
+
+        if ($existing >= $seen[$seenKey]) {
             $skipped++;
             $i++;
             continue;
